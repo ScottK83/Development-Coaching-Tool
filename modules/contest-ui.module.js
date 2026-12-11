@@ -168,6 +168,17 @@
                     <div style="overflow-x: auto;"><div id="contestGraphicExport" data-theme="light" style="width: 900px;"></div></div>
                 </div>
             </div>
+            <div style="margin-bottom: 20px; padding: 20px; background: var(--bg-surface); border-radius: 8px; border: 1px solid var(--border);">
+                <h3 style="margin-top: 0;">Gift card awards</h3>
+                <p style="margin: 0 0 12px 0; color: var(--text-secondary); font-size: 0.9em;">Twelve $20 cards for the team on screen: 6 Adherence, 2 AHT, 2 Sentiment, 2 Rep Sat (perfect surveys). Each KPI has its own drawing, more tickets mean better odds, and nobody wins twice. Click Pull from uploads first, and upload the month's full weeks and the full month.</p>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+                    <button type="button" id="contestAwardsDrawBtn" class="btn-primary">Draw the winners</button>
+                    <button type="button" id="contestAwardsPostBtn" class="btn-secondary">Copy the Teams post</button>
+                </div>
+                <div id="contestAwardsStatus" style="margin-bottom: 10px; font-size: 0.85em; color: var(--text-secondary);"></div>
+                <div id="contestAwardsPools"></div>
+                <div id="contestAwardsWinners"></div>
+            </div>
             <div style="padding: 20px; background: var(--bg-surface); border-radius: 8px; border: 1px solid var(--border);">
                 <h3 style="margin-top: 0;">Enter a day</h3>
                 <p style="margin: 0 0 12px 0; color: var(--text-secondary); font-size: 0.9em;">For the date picked above. Anything the upload could not work out on its own gets typed here.</p>
@@ -330,6 +341,7 @@
         const date = document.getElementById('contestDate')?.value;
         if (!host) return;
         renderCheck();
+        renderAwards();
 
         const monthKey = monthKeyFor(date) || new Date().toISOString().slice(0, 7);
         const board = contest()?.buildLeaderboard(currentMonthData()) || [];
@@ -999,11 +1011,156 @@
             document.getElementById('contestCopyBtn')?.addEventListener('click', copyStandings);
             document.getElementById('contestCopyGraphicBtn')?.addEventListener('click', copyGraphic);
             document.getElementById('contestDrawBtn')?.addEventListener('click', () => draw());
+            document.getElementById('contestAwardsDrawBtn')?.addEventListener('click', drawAllAwards);
+            document.getElementById('contestAwardsPostBtn')?.addEventListener('click', copyAwardsPost);
             document.getElementById('contestRaffleLink')?.addEventListener('click', (event) => { event.currentTarget.href = raffleHref(); });
             rendered = true;
         }
 
         loadMonthAndRender();
+    }
+
+    // ============================================
+    // GIFT CARD AWARDS (modules/kpi-awards.module.js)
+    // ============================================
+    // The draw is saved into the month in R2, so a refresh or another computer
+    // shows the same winners instead of drawing new ones.
+
+    function awardsApi() {
+        return window.DevCoachModules?.kpiAwards;
+    }
+
+    function awardsMonthKey() {
+        return monthKeyFor(document.getElementById('contestDate')?.value);
+    }
+
+    function awardsNameFor(fullName) {
+        return typeof getEmployeeNickname === 'function' ? getEmployeeNickname(fullName) : '';
+    }
+
+    function currentPools() {
+        const api = awardsApi();
+        const monthKey = awardsMonthKey();
+        if (!api || !monthKey) return null;
+        return api.buildPools(currentMonthData(), importStores(), monthKey, namesForTeam(selectedTeam()));
+    }
+
+    function awardsSay(text) {
+        const host = document.getElementById('contestAwardsStatus');
+        if (host) host.textContent = text || '';
+    }
+
+    function renderAwards() {
+        const api = awardsApi();
+        const poolsHost = document.getElementById('contestAwardsPools');
+        const winnersHost = document.getElementById('contestAwardsWinners');
+        if (!api || !poolsHost || !winnersHost) return;
+        const monthKey = awardsMonthKey();
+        const pools = currentPools();
+        if (!pools) { poolsHost.innerHTML = ''; winnersHost.innerHTML = ''; return; }
+
+        const rows = api.summarize(pools).map((s) => `<tr>
+                <td style="padding: 4px 10px 4px 0; color: var(--text-primary);">${esc(s.label)}</td>
+                <td style="padding: 4px 10px; text-align: right;">${s.prizes}</td>
+                <td style="padding: 4px 10px; text-align: right;">${s.people}</td>
+                <td style="padding: 4px 10px; text-align: right;">${s.tickets}</td>
+            </tr>`).join('');
+        poolsHost.innerHTML = `<table style="border-collapse: collapse; margin-bottom: 12px; font-size: 0.9em; color: var(--text-primary);">
+                <thead><tr style="color: var(--text-secondary);"><th style="text-align: left; padding: 4px 10px 4px 0;">Drawing</th>
+                <th style="padding: 4px 10px;">Cards</th><th style="padding: 4px 10px;">People with tickets</th><th style="padding: 4px 10px;">Tickets</th></tr></thead>
+                <tbody>${rows}</tbody></table>`;
+
+        const saved = currentMonthData().kpiAwards;
+        const drawBtn = document.getElementById('contestAwardsDrawBtn');
+        if (drawBtn) drawBtn.textContent = saved?.winners?.length ? 'Draw again from scratch' : 'Draw the winners';
+        if (!saved?.winners?.length) { winnersHost.innerHTML = ''; return; }
+
+        const notes = [];
+        if (saved.moved) notes.push(`${saved.moved} prize${saved.moved === 1 ? '' : 's'} moved to Adherence because nobody else had tickets in that drawing.`);
+        if (saved.unawarded) notes.push(`${saved.unawarded} card${saved.unawarded === 1 ? ' was' : 's were'} not given: nobody left had tickets.`);
+        winnersHost.innerHTML = `<div style="font-size: 0.85em; color: var(--text-secondary); margin-bottom: 8px;">Drawn ${esc(saved.drawnOn || '')} for team ${esc(saved.team || '')}. ${esc(notes.join(' '))}</div>`
+            + saved.winners.map((w, i) => `<div style="padding: 10px 12px; margin-bottom: 8px; background: var(--bg-surface-sunken); border: 1px solid var(--border); border-radius: 6px;">
+                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                    <strong style="color: var(--text-primary);">${esc(w.associate)}</strong>
+                    <span style="color: var(--text-secondary);">${esc(w.label)}, $${esc(w.amount)}</span>
+                    <button type="button" class="btn-secondary" data-award-copy="${i}">Copy their message</button>
+                    <button type="button" class="btn-secondary" data-award-redraw="${i}" title="Can't take it (left, on leave): draw this card again">Redraw this card</button>
+                </div>
+                <div style="margin-top: 6px; color: var(--text-primary); font-size: 0.9em;">${esc(api.winnerMessage(w, monthKey, awardsNameFor))}</div>
+            </div>`).join('');
+        winnersHost.querySelectorAll('[data-award-copy]').forEach((b) => b.addEventListener('click', () => copyAwardMessage(Number(b.getAttribute('data-award-copy')))));
+        winnersHost.querySelectorAll('[data-award-redraw]').forEach((b) => b.addEventListener('click', () => redrawAward(Number(b.getAttribute('data-award-redraw')))));
+    }
+
+    /** Re-reads the month, puts the awards on it, saves. */
+    async function saveAwards(monthKey, awards) {
+        const month = await fetchMonth(monthKey);
+        const next = Object.assign({}, month, { kpiAwards: awards });
+        await pushMonth(monthKey, next);
+        loadedData = next;
+    }
+
+    async function drawAllAwards() {
+        const api = awardsApi();
+        const monthKey = awardsMonthKey();
+        if (!api || !monthKey || busy) return;
+        const saved = currentMonthData().kpiAwards;
+        if (saved?.winners?.length && !window.confirm('Winners are already drawn for ' + monthLabelFor(monthKey) + '. Throw them away and draw all 12 again?')) return;
+        const today = window.DevCoachModules?.sharedUtils?.formatLocalDate?.() || new Date().toLocaleDateString('en-CA');
+        if (today.slice(0, 7) <= monthKey && !window.confirm(monthLabelFor(monthKey) + ' is not over yet, so its last week and whole month tickets are not in. Draw anyway?')) return;
+
+        const pools = currentPools();
+        const result = api.drawAwards(pools);
+        if (!result.winners.length) { awardsSay('Nobody on this team has a ticket yet. Click Pull from uploads, and check the full week uploads are in.'); return; }
+        busy = true;
+        awardsSay('Saving the draw...');
+        try {
+            await saveAwards(monthKey, {
+                drawnOn: today, team: selectedTeam(),
+                winners: result.winners, moved: result.moved, unawarded: result.unawarded
+            });
+            awardsSay('Drawn and saved.');
+        } catch (error) {
+            awardsSay('Drawn but not saved, so a refresh would lose it: ' + (error?.message || error));
+            loadedData = Object.assign({}, loadedData, { kpiAwards: { drawnOn: today, team: selectedTeam(), winners: result.winners, moved: result.moved, unawarded: result.unawarded } });
+        }
+        busy = false;
+        renderAwards();
+    }
+
+    async function redrawAward(index) {
+        const api = awardsApi();
+        const monthKey = awardsMonthKey();
+        const saved = currentMonthData().kpiAwards;
+        const old = saved?.winners?.[index];
+        if (!api || !old || busy) return;
+        if (!window.confirm('Take this card from ' + old.associate + ' and draw it again? They will not be drawn again this month.')) return;
+        const pick = api.redrawOne(currentPools(), saved.winners, index, { exclude: saved.removed || [] });
+        if (!pick) { awardsSay('Nobody else has a ' + old.label + ' ticket, so the card stays with ' + old.associate + '.'); return; }
+        const winners = saved.winners.slice();
+        winners[index] = pick;
+        busy = true;
+        try {
+            await saveAwards(monthKey, Object.assign({}, saved, { winners, removed: (saved.removed || []).concat([old.associate]) }));
+            awardsSay(old.label + ' card redrawn: ' + pick.associate + '.');
+        } catch (error) {
+            awardsSay('Not saved: ' + (error?.message || error));
+        }
+        busy = false;
+        renderAwards();
+    }
+
+    function copyAwardMessage(index) {
+        const w = currentMonthData().kpiAwards?.winners?.[index];
+        const copy = window.DevCoachModules?.uiUtils?.copyToClipboard;
+        if (w && typeof copy === 'function') copy(awardsApi().winnerMessage(w, awardsMonthKey(), awardsNameFor), { message: 'Message copied.' });
+    }
+
+    function copyAwardsPost() {
+        const winners = currentMonthData().kpiAwards?.winners || [];
+        if (!winners.length) { awardsSay('Draw the winners first.'); return; }
+        const copy = window.DevCoachModules?.uiUtils?.copyToClipboard;
+        if (typeof copy === 'function') copy(awardsApi().teamPost(winners, awardsMonthKey(), awardsNameFor), { message: 'Post copied. Paste it straight into Teams.' });
     }
 
     /** Fetches the month from R2, then paints. Nothing renders from a guess. */
